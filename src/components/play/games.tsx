@@ -363,7 +363,7 @@ export function MemoryGame({ onDone, onExit }: { onDone: (points: number) => voi
       if (found.length === 4 && !finished.current) {
         finished.current = true;
         setEnded(true);
-        window.setTimeout(() => onDone(drawPrize().points), 400);
+        onDone(drawPrize().points);
       }
       return;
     }
@@ -503,7 +503,7 @@ export function WheelGame({
         else if (slice.points > 0) tone(520, 140);
         else tone(150, 260, 0.05);
       }
-      later(1400, () => onDone(slice.points, slice.label, slice.loseTurn));
+      onDone(slice.points, slice.label, slice.loseTurn);
     });
   }
 

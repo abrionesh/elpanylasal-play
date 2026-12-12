@@ -387,6 +387,7 @@ export function PlayApp() {
             prize={place ? (standings[place - 1]?.prize ?? "Fuera de la bolsa") : "Entra para optar"}
             onSpin={(points) => {
               const next = playSpin(save, points);
+              if (next === save) return;
               commit(next);
               if (points > 0) showBag(next, points);
             }}
