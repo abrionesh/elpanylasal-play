@@ -185,9 +185,9 @@ export function ManagerGuide({
             {" "}Coste real = efectivo a la cara + PVP de casa × COGS. ROI = beneficio / ese coste.
           </p>
           <div className="grid grid-cols-3 gap-2">
-            <Price label="Burger €" value={house.burger} onChange={(burger) => onHouse({ burger })} />
+            <Price label="Hamburguesa €" value={house.burger} onChange={(burger) => onHouse({ burger })} />
             <Price label="Copa €" value={house.copa} onChange={(copa) => onHouse({ copa })} />
-            <Price label="Cerveza €" value={house.cerveza} onChange={(cerveza) => onHouse({ cerveza })} />
+            <Price label="Refresco €" value={house.cerveza} onChange={(cerveza) => onHouse({ cerveza })} />
             <Price label="Turnos burger" value={house.burgerTurns} onChange={(burgerTurns) => onHouse({ burgerTurns })} />
             <Price label="Turnos copa" value={house.copaTurns} onChange={(copaTurns) => onHouse({ copaTurns })} />
             <Price label="Turnos cerveza" value={house.beerTurns} onChange={(beerTurns) => onHouse({ beerTurns })} />

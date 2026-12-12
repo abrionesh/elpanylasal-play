@@ -72,8 +72,8 @@ export const DEFAULT_WINDOWS: PlayWindow[] = [
 ];
 
 export const DEFAULT_HOUSE: House = {
-  burger: 12,
-  copa: 8,
+  burger: 14,
+  copa: 6,
   cerveza: 3,
   burgerTurns: 6,
   copaTurns: 3,
@@ -295,6 +295,7 @@ function normalizeHouse(raw: Partial<House> | undefined): House {
     costOwn: num(raw?.costOwn, 0),
     costExternal: num(raw?.costExternal, 0),
   };
+  if (house.burger === 12) house.burger = 14;
   const standIn =
     house.copa === 6 && house.burgerTurns === 1 && house.copaTurns === 1 && house.beerTurns === 1;
   if (standIn) {

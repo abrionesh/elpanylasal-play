@@ -208,7 +208,7 @@ export function PlayApp() {
     const next = grantTurn(save, kind, profile.name);
     const after = next.profiles.find((row) => row.name === profile.name)?.credits ?? before;
     commit(next);
-    const label = kind === "burger" ? "Burger" : kind === "copa" ? "Copa" : "Cerveza";
+    const label = kind === "burger" ? "Hamburguesa" : kind === "copa" ? "Copa" : "Refresco";
     setNotice(`+${after - before} turnos · ${label}`);
   }
 
@@ -597,9 +597,9 @@ export function PlayApp() {
             </p>
           </div>
           <div className="grid gap-2">
-            <BuyTurn name="Burger" price={save.house.burger} turns={save.house.burgerTurns} onClick={() => buy("burger")} />
+            <BuyTurn name="Hamburguesa" price={save.house.burger} turns={save.house.burgerTurns} onClick={() => buy("burger")} />
             <BuyTurn name="Copa" price={save.house.copa} turns={save.house.copaTurns} onClick={() => buy("copa")} />
-            <BuyTurn name="Cerveza / refresco" price={save.house.cerveza} turns={save.house.beerTurns} onClick={() => buy("cerveza")} />
+            <BuyTurn name="Refresco" price={save.house.cerveza} turns={save.house.beerTurns} onClick={() => buy("cerveza")} />
           </div>
           {notice && <p className="text-sm text-accent">{notice}</p>}
           {!revokeAsk ? (
@@ -702,6 +702,13 @@ export function PlayApp() {
               {staffTab === "club" && <ClubList save={save} onRevoke={revoke} onCopied={() => setNotice("Lista del club copiada.")} />}
               {staffTab === "permisos" && (
                 <section className="grid gap-2">
+                  <h3 className="text-lg text-paper">Precios</h3>
+                  <p className="text-sm text-muted">Lo que cobra la barra por cada consumición. Los turnos que dan no cambian.</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <PriceField label="Hamburguesa €" value={save.house.burger} onChange={(burger) => commit(patchHouse(save, { burger }))} />
+                    <PriceField label="Copa €" value={save.house.copa} onChange={(copa) => commit(patchHouse(save, { copa }))} />
+                    <PriceField label="Refresco €" value={save.house.cerveza} onChange={(cerveza) => commit(patchHouse(save, { cerveza }))} />
+                  </div>
                   <h3 className="text-lg text-paper">Permisos de juegos</h3>
                   <p className="text-sm text-muted">Los rodillos siempre están. Lo que actives aparece al final de la pantalla y gasta 1 turno.</p>
                   <div className="flex h-14 items-center justify-between rounded-2xl border border-line bg-surface px-3">
@@ -1117,6 +1124,20 @@ function BackupPanel({
   );
 }
 
+function PriceField({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
+  return (
+    <label className="grid gap-1 text-xs text-muted">
+      {label}
+      <input
+        inputMode="decimal"
+        className="h-12 rounded-2xl border border-line bg-bg px-2 text-base text-paper tabular-nums outline-none"
+        value={value}
+        onChange={(event) => onChange(Math.max(0, Number(event.target.value) || 0))}
+      />
+    </label>
+  );
+}
+
 function JoinCard({
   name,
   phone,
@@ -1288,9 +1309,9 @@ function PrizeTable({ house, onPrize }: { house: House; onPrize: (amount: string
         1 crédito = 1 turno. Se empieza en 0. La barra anota la consumición; esta copia no cobra con tarjeta.
       </p>
       <div className="grid gap-2">
-        <Tariff name="Burger" price={house.burger} turns={house.burgerTurns} />
+        <Tariff name="Hamburguesa" price={house.burger} turns={house.burgerTurns} />
         <Tariff name="Copa" price={house.copa} turns={house.copaTurns} />
-        <Tariff name="Cerveza / refresco" price={house.cerveza} turns={house.beerTurns} />
+        <Tariff name="Refresco" price={house.cerveza} turns={house.beerTurns} />
         <div className="flex items-center justify-between rounded-2xl border border-line bg-surface px-3 py-3">
           <span>Cortesía</span>
           <span className="text-muted">0 € · +1, fuera de caja</span>
