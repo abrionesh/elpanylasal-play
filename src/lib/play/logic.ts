@@ -17,6 +17,8 @@ export interface Profile {
   club: boolean;
   consentAt: number | null;
   revokedAt: number | null;
+  /** Número de cliente del local. Empieza en 1001 y no se reutiliza. */
+  customerNo: number;
 }
 
 export interface Coupon {
@@ -109,6 +111,8 @@ export interface SaveState {
   house: House;
   closedAt: number | null;
   awards: Award[];
+  /** Siguiente número de cliente. El primero es 1001. */
+  nextCustomerNo: number;
 }
 
 export const EMPTY_SAVE: SaveState = {
@@ -120,6 +124,7 @@ export const EMPTY_SAVE: SaveState = {
   house: DEFAULT_HOUSE,
   closedAt: null,
   awards: [],
+  nextCustomerNo: 1001,
 };
 
 const KEY = "confia360_play_free_v1";
@@ -149,6 +154,7 @@ function normalizeProfile(raw: Partial<Profile> & { name: string }): Profile {
     club: raw.club === true && typeof raw.phone === "string" && raw.phone.replace(/\D/g, "").length >= 9 && raw.revokedAt == null,
     consentAt: typeof raw.consentAt === "number" ? raw.consentAt : null,
     revokedAt: typeof raw.revokedAt === "number" ? raw.revokedAt : null,
+    customerNo: typeof raw.customerNo === "number" && raw.customerNo >= 1001 ? Math.floor(raw.customerNo) : 0,
   };
 }
 
@@ -301,13 +307,11 @@ function normalizeHouse(raw: Partial<House> | undefined): House {
   return house;
 }
 
-export function loadSave(): SaveState {
+export function parseSave(raw: string): SaveState | null {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return EMPTY_SAVE;
     const parsed = JSON.parse(raw) as Partial<SaveState>;
-    if (parsed.version !== 1 || !Array.isArray(parsed.profiles)) return EMPTY_SAVE;
-    return {
+    if (parsed.version !== 1 || !Array.isArray(parsed.profiles)) return null;
+    return ensureCustomerNumbers({
       version: 1,
       activeName: typeof parsed.activeName === "string" ? parsed.activeName : "",
       profiles: parsed.profiles
@@ -318,14 +322,130 @@ export function loadSave(): SaveState {
       house: normalizeHouse(parsed.house),
       closedAt: typeof parsed.closedAt === "number" ? parsed.closedAt : null,
       awards: normalizeAwards(parsed.awards),
-    };
+      nextCustomerNo: typeof parsed.nextCustomerNo === "number" ? Math.floor(parsed.nextCustomerNo) : 1001,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export function loadSave(): SaveState {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return EMPTY_SAVE;
+    return parseSave(raw) ?? EMPTY_SAVE;
   } catch {
     return EMPTY_SAVE;
   }
 }
 
+export function customerLabel(no: number): string {
+  return no >= 1001 ? `Cliente ${no}` : "Sin número";
+}
+
+function ensureCustomerNumbers(save: SaveState): SaveState {
+  let next = save.nextCustomerNo >= 1001 ? save.nextCustomerNo : 1001;
+  for (const profile of save.profiles) {
+    if (profile.customerNo >= next) next = profile.customerNo + 1;
+  }
+  const profiles = save.profiles.map((profile) => {
+    if (profile.customerNo >= 1001) return profile;
+    const customerNo = next;
+    next += 1;
+    return { ...profile, customerNo };
+  });
+  return { ...save, profiles, nextCustomerNo: next };
+}
+
 export function writeSave(save: SaveState) {
   localStorage.setItem(KEY, JSON.stringify(save));
+}
+
+const BACKUP_KEY = "confia360_play_backups_v1";
+const BACKUP_LIMIT = 16;
+const AUTO_WINDOW_MS = 10 * 60 * 1000;
+
+export interface BackupCopy {
+  id: string;
+  at: number;
+  /** Cuándo se abrió esta copia. La automática se actualiza sin mover este reloj. */
+  stamp: number;
+  players: number;
+  auto: boolean;
+  save: SaveState;
+}
+
+export function listBackups(): BackupCopy[] {
+  try {
+    const raw = localStorage.getItem(BACKUP_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const copies: BackupCopy[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Partial<BackupCopy>;
+      if (typeof row.at !== "number" || !row.save) continue;
+      const save = parseSave(JSON.stringify(row.save));
+      if (!save) continue;
+      copies.push({
+        id: typeof row.id === "string" && row.id ? row.id : `c-${row.at}`,
+        at: row.at,
+        stamp: typeof row.stamp === "number" ? row.stamp : row.at,
+        players: save.profiles.length,
+        auto: row.auto === true,
+        save,
+      });
+      if (copies.length >= BACKUP_LIMIT) break;
+    }
+    return copies;
+  } catch {
+    return [];
+  }
+}
+
+export function saveBackup(save: SaveState, now = Date.now()): BackupCopy[] {
+  const copy: BackupCopy = {
+    id: `c-${now}`,
+    at: now,
+    stamp: now,
+    players: save.profiles.length,
+    auto: false,
+    save,
+  };
+  const next = [copy, ...listBackups().filter((item) => item.id !== copy.id)].slice(0, BACKUP_LIMIT);
+  localStorage.setItem(BACKUP_KEY, JSON.stringify(next));
+  return next;
+}
+
+/** Actualiza la copia automática en curso, o abre otra si han pasado 10 minutos. */
+export function touchAutoBackup(save: SaveState, now = Date.now()): BackupCopy[] {
+  const copies = listBackups();
+  const recent = copies.find((item) => item.auto && now - item.stamp < AUTO_WINDOW_MS);
+  if (recent && JSON.stringify(recent.save) === JSON.stringify(save)) return copies;
+  const next = recent
+    ? copies.map((item) =>
+        item.id === recent.id ? { ...item, at: now, players: save.profiles.length, save } : item,
+      )
+    : [
+        {
+          id: `a-${now}`,
+          at: now,
+          stamp: now,
+          players: save.profiles.length,
+          auto: true,
+          save,
+        } satisfies BackupCopy,
+        ...copies,
+      ].slice(0, BACKUP_LIMIT);
+  localStorage.setItem(BACKUP_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function deleteBackup(id: string): BackupCopy[] {
+  const next = listBackups().filter((item) => item.id !== id);
+  localStorage.setItem(BACKUP_KEY, JSON.stringify(next));
+  return next;
 }
 
 export function activeProfile(save: SaveState): Profile | null {
@@ -370,6 +490,7 @@ export function registerPlayer(
   const taken = save.profiles.find((p) => p.phone === tel && p.club && p.name.toLowerCase() !== clean.toLowerCase());
   if (taken) return { save, error: `Ese teléfono ya está en el club a nombre de ${taken.name}.` };
   const found = save.profiles.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+  const customerNo = found && found.customerNo >= 1001 ? found.customerNo : Math.max(1001, save.nextCustomerNo);
   const nextProfile: Profile = {
     name: found?.name ?? clean,
     points: found?.points ?? 0,
@@ -385,11 +506,13 @@ export function registerPlayer(
     club: true,
     consentAt: now,
     revokedAt: null,
+    customerNo,
   };
   const profiles = found
     ? save.profiles.map((p) => (p.name === found.name ? nextProfile : p))
     : [...save.profiles, nextProfile];
-  return { save: { ...save, activeName: nextProfile.name, profiles }, error: null };
+  const nextCustomerNo = Math.max(save.nextCustomerNo, customerNo + 1);
+  return { save: { ...save, activeName: nextProfile.name, profiles, nextCustomerNo }, error: null };
 }
 
 /** Saca del club y borra el teléfono. Si aún no hay partida, borra la ficha. */
@@ -411,9 +534,9 @@ export function clubMembers(save: SaveState): Profile[] {
 export function clubExport(save: SaveState): string {
   const lines = clubMembers(save).map((p) => {
     const when = p.consentAt ? new Date(p.consentAt).toLocaleString("es-ES") : "";
-    return `${p.name};${p.phone};${when}`;
+    return `${p.customerNo};${p.name};${p.phone};${when}`;
   });
-  return ["Club El Pan y la Sal", "Nombre;Teléfono;Alta", ...lines].join("\n");
+  return ["Club El Pan y la Sal", "Cliente;Nombre;Teléfono;Alta", ...lines].join("\n");
 }
 
 export function drawPrize() {
@@ -553,6 +676,7 @@ export function resetDemo(save: SaveState): SaveState {
     profiles: [],
     closedAt: null,
     awards: [],
+    nextCustomerNo: 1001,
     house: {
       ...save.house,
       soldBurger: 0,

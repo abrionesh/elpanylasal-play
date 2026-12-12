@@ -16,10 +16,12 @@ import {
   bankPoints,
   closeRanking,
   EMPTY_SAVE,
+  deleteBackup,
   grantTurn,
   hoursStatus,
   formatPlayDate,
   loadSave,
+  parseSave,
   patchHouse,
   playSpin,
   projectedPrize,
@@ -29,16 +31,22 @@ import {
   reopenRanking,
   resetDemo,
   revokePlayer,
+  saveBackup,
   settleWheel,
   spendTurn,
+  touchAutoBackup,
   writeSave,
   clubExport,
+  customerLabel,
   mayPlay,
+  type BackupCopy,
   type House,
   type SaleKind,
   type SaveState,
 } from "@/lib/play/logic";
 import { tone, unlockAudio } from "@/lib/play/sound";
+import { getCloudBackup, listCloudBackups, putCloudBackup } from "@/lib/play/cloud.functions";
+import { openBackup, sealBackup } from "@/lib/play/seal";
 import { MemoryGame, QuizGame, ReflexGame, ScratchGame, SlotGame, WheelGame } from "./games";
 
 type View = "home" | "about" | "ranking" | "ficha" | "coupons" | "staff" | "tabla" | GameId;
@@ -61,10 +69,14 @@ export function PlayApp() {
   const [switchOpen, setSwitchOpen] = useState(false);
   const [resetAsk, setResetAsk] = useState(false);
   const [resetNote, setResetNote] = useState("");
+  const [backups, setBackups] = useState<BackupCopy[]>([]);
+  const [restoreId, setRestoreId] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [flash, setFlash] = useState<{ amount: string; title: string; kicker: string; key: number } | null>(null);
   const [installEvent, setInstallEvent] = useState<Event & { prompt: () => Promise<void> } | null>(null);
   const flashTimer = useRef(0);
+  const saveRef = useRef(save);
+  saveRef.current = save;
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
@@ -92,6 +104,34 @@ export function PlayApp() {
   }, [save, ready]);
 
   useEffect(() => {
+    if (!ready) return;
+    const next = touchAutoBackup(save);
+    setBackups((current) =>
+      current.length === next.length &&
+      current.every((item, index) => item.id === next[index]?.id && item.at === next[index]?.at && item.players === next[index]?.players)
+        ? current
+        : next,
+    );
+  }, [ready, save]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const timer = window.setTimeout(() => {
+      void pushCloud(save, false);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [ready, save]);
+
+  useEffect(() => {
+    const flush = () => {
+      touchAutoBackup(saveRef.current);
+      void pushCloud(saveRef.current, true);
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
+
+  useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(id);
   }, []);
@@ -101,8 +141,18 @@ export function PlayApp() {
   const standings = useMemo(
     () =>
       save.closedAt
-        ? save.awards.map((award) => ({ name: award.name, points: award.points, prize: award.prize }))
-        : board.map((row, index) => ({ name: row.name, points: row.points, prize: projectedPrize(index + 1) })),
+        ? save.awards.map((award) => ({
+            name: award.name,
+            points: award.points,
+            prize: award.prize,
+            customerNo: save.profiles.find((row) => row.name === award.name)?.customerNo ?? 0,
+          }))
+        : board.map((row, index) => ({
+            name: row.name,
+            points: row.points,
+            prize: projectedPrize(index + 1),
+            customerNo: row.customerNo,
+          })),
     [save.closedAt, save.awards, board],
   );
   const coupons = profile?.coupons ?? [];
@@ -125,12 +175,13 @@ export function PlayApp() {
       return;
     }
     commit(result.save);
+    const joined = result.save.profiles.find((row) => row.name === result.save.activeName);
     setPhone("");
     setConsentPlay(false);
     setConsentClub(false);
     setJoinOpen(false);
     setRevokeAsk(false);
-    setNotice("");
+    setNotice(joined ? `Alta hecha. ${customerLabel(joined.customerNo)}.` : "");
   }
 
   function revoke(name: string) {
@@ -230,12 +281,19 @@ export function PlayApp() {
   }
 
   function wipeDemo() {
+    setBackups(saveBackup(save));
     commit(resetDemo(save));
     setDraft("");
+    setPhone("");
+    setConsentPlay(false);
+    setConsentClub(false);
+    setJoinOpen(false);
+    setRevokeAsk(false);
     setSwitchOpen(false);
     setResetAsk(false);
+    setView("home");
     setNotice("");
-    setResetNote("Demo vacía. El PIN y las tarifas siguen.");
+    setResetNote("Jugadores borrados. Hay que dar de alta otra vez. El PIN y las tarifas siguen.");
   }
 
   function enterStaff() {
@@ -322,7 +380,7 @@ export function PlayApp() {
                 onClick={() => setSwitchOpen((open) => !open)}
                 aria-expanded={switchOpen}
               >
-                <span>Jugador · {profile?.name}</span>
+                <span>Cliente {profile?.customerNo} · {profile?.name}</span>
                 <span className="font-semibold text-accent">{switchOpen ? "Cerrar" : "Cambiar"}</span>
               </button>
               {switchOpen && (
@@ -338,7 +396,7 @@ export function PlayApp() {
                         setSwitchOpen(false);
                       }}
                     >
-                      <span>{row.name}</span>
+                      <span>Cliente {row.customerNo} · {row.name}</span>
                       <span className="text-muted">{row.credits} turnos</span>
                     </button>
                   ))}
@@ -387,7 +445,7 @@ export function PlayApp() {
             blockedLabel={save.closedAt ? "Reparto cerrado" : undefined}
             eventLabel={save.house.playDate ? `Evento ${formatPlayDate(save.house.playDate)}` : "Evento del local"}
             name={profile?.name ?? ""}
-            code={profile?.code ?? "JUG----"}
+            code={profile ? customerLabel(profile.customerNo) : "Sin alta"}
             points={profile?.points ?? 0}
             credits={profile?.credits ?? 0}
             turns={profile?.turns ?? 0}
@@ -431,6 +489,7 @@ export function PlayApp() {
                 key={row.name}
                 place={i + 1}
                 name={row.name}
+                customerNo={row.customerNo}
                 points={row.points}
                 prize={row.prize}
                 active={row.name === profile?.name}
@@ -504,6 +563,7 @@ export function PlayApp() {
               key={row.name}
               place={i + 1}
               name={row.name}
+              customerNo={row.customerNo}
               points={row.points}
               prize={row.prize}
               active={row.name === profile?.name}
@@ -515,8 +575,9 @@ export function PlayApp() {
 
       {view === "ficha" && profile && (
         <section className="grid gap-3">
-          <h2 className="font-display text-2xl">{profile.name}</h2>
-          <p className="font-mono text-sm text-muted">{profile.code}{profile.phone ? ` · ${profile.phone}` : ""}</p>
+          <h2 className="font-display text-2xl">{customerLabel(profile.customerNo)}</h2>
+          <p className="text-lg text-paper">{profile.name}</p>
+          <p className="font-mono text-sm text-muted">{profile.phone}</p>
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-2xl border border-accent/60 bg-surface px-3 py-2">
               <p className="text-xs text-accent">Puntos</p>
@@ -719,24 +780,70 @@ export function PlayApp() {
                     </button>
                   </article>
                 ))}
+              <BackupPanel
+                save={save}
+                copies={backups}
+                restoreId={restoreId}
+                onSave={() => {
+                  setBackups(saveBackup(save));
+                  setResetNote("Copia guardada en esta tablet.");
+                }}
+                onRestore={(id) => {
+                  const copy = backups.find((item) => item.id === id);
+                  if (!copy) return;
+                  setBackups(saveBackup(save));
+                  commit(copy.save);
+                  setRestoreId(null);
+                  setView("home");
+                  setDraft(copy.save.activeName);
+                  setResetNote("Copia restaurada. La partida anterior quedó guardada.");
+                }}
+                onDelete={(id) => {
+                  setBackups(deleteBackup(id));
+                  setRestoreId(null);
+                }}
+                onAsk={setRestoreId}
+                onImported={(text) => {
+                  const next = parseSave(text);
+                  if (!next) {
+                    setResetNote("Ese archivo no es una copia de esta partida.");
+                    return;
+                  }
+                  setBackups(saveBackup(save));
+                  commit(next);
+                  setView("home");
+                  setDraft(next.activeName);
+                  setResetNote("Archivo restaurado. La partida anterior quedó guardada.");
+                }}
+              />
+              <CloudBox
+                save={save}
+                onRestore={(next) => {
+                  setBackups(saveBackup(save));
+                  commit(next);
+                  setView("home");
+                  setDraft(next.activeName);
+                  setResetNote("Copia de la nube restaurada. La partida anterior quedó guardada.");
+                }}
+              />
               <div className="mt-2 border-t border-line pt-3">
                 {resetAsk ? (
                   <div className="grid gap-2">
                     <p className="text-sm text-muted">
-                      Se borran nombres, puntos, turnos, vales y la caja anotada. El PIN y las tarifas se quedan.
+                      Se borran nombres, teléfonos, el club, los puntos, los turnos, los vales y la caja. Hay que dar de alta otra vez. El PIN, las tarifas y los juegos permitidos se quedan.
                     </p>
                     <div className="grid grid-cols-2 gap-2">
                       <button type="button" className="h-11 rounded-full border border-line text-sm" onClick={() => setResetAsk(false)}>
                         Cancelar
                       </button>
                       <button type="button" className="h-11 rounded-full bg-accent font-semibold text-ink" onClick={wipeDemo}>
-                        Sí, vaciar
+                        Sí, borrar
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <button type="button" className="h-11 text-sm text-muted" onClick={() => { setResetNote(""); setResetAsk(true); }}>
-                    Vaciar demo
+                  <button type="button" className="h-12 w-full rounded-2xl border border-accent text-sm text-accent" onClick={() => { setResetNote(""); setResetAsk(true); }}>
+                    Eliminar jugadores y empezar de nuevo
                   </button>
                 )}
                 {resetNote && <p className="mt-2 text-sm text-accent">{resetNote}</p>}
@@ -757,6 +864,256 @@ export function PlayApp() {
         </div>
       )}
     </main>
+  );
+}
+
+const CLOUD_PASS = "confia360_cloud_pass";
+const CLOUD_AT = "confia360_cloud_at";
+const CLOUD_SIG = "confia360_cloud_sig";
+
+function cloudSignature(save: SaveState): string {
+  const points = save.profiles.reduce((sum, profile) => sum + profile.points + profile.credits, 0);
+  return `${save.profiles.length}:${points}:${save.closedAt ?? 0}:${save.activeName}`;
+}
+
+async function pushCloud(save: SaveState, force: boolean): Promise<string | null> {
+  try {
+    const pass = localStorage.getItem(CLOUD_PASS);
+    if (!pass) return null;
+    const signature = cloudSignature(save);
+    const lastAt = Number(localStorage.getItem(CLOUD_AT) || 0);
+    if (signature === localStorage.getItem(CLOUD_SIG)) return null;
+    if (!force && Date.now() - lastAt < 10 * 60 * 1000) return null;
+    const sealed = await sealBackup(JSON.stringify(save), pass);
+    await putCloudBackup({ data: { id: `n-${Date.now()}`, ...sealed } });
+    localStorage.setItem(CLOUD_AT, String(Date.now()));
+    localStorage.setItem(CLOUD_SIG, signature);
+    return null;
+  } catch {
+    return "La nube no ha respondido. La copia de esta tablet sigue guardada.";
+  }
+}
+
+function CloudBox({ save, onRestore }: { save: SaveState; onRestore: (next: SaveState) => void }) {
+  const [pass, setPass] = useState("");
+  const [active, setActive] = useState(false);
+  const [rows, setRows] = useState<{ id: string; created_at: string }[]>([]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setActive(Boolean(localStorage.getItem(CLOUD_PASS)));
+  }, []);
+
+  async function activate() {
+    const clean = pass.trim();
+    if (clean.length < 8) {
+      setNote("La clave de la nube necesita al menos 8 caracteres. No uses el PIN de 4 cifras.");
+      return;
+    }
+    setBusy(true);
+    localStorage.setItem(CLOUD_PASS, clean);
+    setPass("");
+    setActive(true);
+    const error = await pushCloud(save, true);
+    setBusy(false);
+    setNote(error ?? "Nube activa. La copia ya se ha subido cerrada.");
+  }
+
+  async function upload() {
+    setBusy(true);
+    const error = await pushCloud(save, true);
+    setBusy(false);
+    setNote(error ?? "Copia subida a la nube.");
+  }
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      setRows(await listCloudBackups());
+      setNote("");
+    } catch {
+      setNote("No se ha podido ver la nube.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pull(id: string) {
+    const secret = localStorage.getItem(CLOUD_PASS);
+    if (!secret) return;
+    setBusy(true);
+    try {
+      const sealed = await getCloudBackup({ data: id });
+      if (!sealed) {
+        setNote("Esa copia ya no está.");
+        setBusy(false);
+        return;
+      }
+      const json = await openBackup(sealed, secret);
+      const next = json ? parseSave(json) : null;
+      if (!next) {
+        setNote("La clave de esta tablet no abre esa copia.");
+        setBusy(false);
+        return;
+      }
+      onRestore(next);
+      setNote("Copia de la nube restaurada.");
+    } catch {
+      setNote("No se ha podido bajar la copia.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="grid gap-2 rounded-2xl border border-line bg-surface px-3 py-3">
+      <h3 className="text-lg text-paper">Nube</h3>
+      <p className="text-sm text-muted">
+        La partida se sube cerrada. En la nube no se leen los nombres ni los teléfonos. La clave se queda en esta tablet.
+      </p>
+      {!active ? (
+        <>
+          <input
+            type="password"
+            value={pass}
+            autoComplete="new-password"
+            placeholder="Clave de la nube, 8 caracteres"
+            className="h-12 rounded-2xl border border-line bg-bg px-3 text-paper outline-none"
+            onChange={(event) => setPass(event.target.value)}
+          />
+          <button type="button" className="h-11 rounded-full bg-accent font-semibold text-ink disabled:opacity-40" disabled={busy} onClick={() => void activate()}>
+            Activar la nube
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-paper">Activa en esta tablet. Sube sola cada 10 minutos si la partida cambió, y al cerrar.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="h-11 rounded-full border border-accent text-sm text-accent disabled:opacity-40" disabled={busy} onClick={() => void upload()}>
+              Subir ahora
+            </button>
+            <button type="button" className="h-11 rounded-full border border-line text-sm disabled:opacity-40" disabled={busy} onClick={() => void refresh()}>
+              Ver copias
+            </button>
+          </div>
+          <button
+            type="button"
+            className="h-11 text-left text-sm text-muted"
+            onClick={() => {
+              localStorage.removeItem(CLOUD_PASS);
+              setActive(false);
+              setRows([]);
+              setNote("Clave quitada de esta tablet. Las copias siguen en la nube, cerradas.");
+            }}
+          >
+            Quitar la clave de esta tablet
+          </button>
+          {rows.map((row) => (
+            <button key={row.id} type="button" className="flex h-12 items-center justify-between rounded-2xl border border-line px-3 text-left text-sm" onClick={() => void pull(row.id)}>
+              <span>{new Date(row.created_at).toLocaleString("es-ES")}</span>
+              <span className="text-accent">Traer</span>
+            </button>
+          ))}
+        </>
+      )}
+      {note && <p className="text-sm text-accent">{note}</p>}
+    </section>
+  );
+}
+
+function BackupPanel({
+  save,
+  copies,
+  restoreId,
+  onSave,
+  onRestore,
+  onDelete,
+  onAsk,
+  onImported,
+}: {
+  save: SaveState;
+  copies: BackupCopy[];
+  restoreId: string | null;
+  onSave: () => void;
+  onRestore: (id: string) => void;
+  onDelete: (id: string) => void;
+  onAsk: (id: string | null) => void;
+  onImported: (text: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  function download(data: SaveState) {
+    const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 16).replace(":", "");
+    link.href = url;
+    link.download = `pan-y-sal-${stamp}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <section className="mt-2 grid gap-2 border-t border-line pt-3">
+      <h3 className="text-lg text-paper">Copias de seguridad</h3>
+      <p className="text-sm text-muted">
+        Se guarda sola al cambiar la partida. Cada 10 minutos queda una copia aparte, hasta 16. La manual no se pisa. Incluye teléfonos: no la reenvíes.
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="h-11 rounded-full border border-accent text-sm text-accent" onClick={onSave}>
+          Guardar copia
+        </button>
+        <button type="button" className="h-11 rounded-full border border-line text-sm" onClick={() => download(save)}>
+          Descargar
+        </button>
+      </div>
+      <button type="button" className="h-11 rounded-full border border-line text-sm" onClick={() => fileRef.current?.click()}>
+        Restaurar un archivo
+      </button>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          void file.text().then(onImported);
+        }}
+      />
+      {copies.length === 0 && <p className="text-sm text-muted">Todavía no hay copias.</p>}
+      {copies.map((copy) => (
+        <div key={copy.id} className="grid gap-2 rounded-2xl border border-line bg-surface px-3 py-2">
+          <p className="text-sm text-paper">
+            {new Date(copy.at).toLocaleString("es-ES")} · {copy.players} jugadores · {copy.auto ? "Automática" : "Manual"}
+          </p>
+          {restoreId === copy.id ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" className="h-11 rounded-full border border-line text-sm" onClick={() => onAsk(null)}>
+                Cancelar
+              </button>
+              <button type="button" className="h-11 rounded-full bg-accent text-sm font-semibold text-ink" onClick={() => onRestore(copy.id)}>
+                Sí, restaurar
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              <button type="button" className="h-11 rounded-full border border-line text-sm" onClick={() => onAsk(copy.id)}>
+                Restaurar
+              </button>
+              <button type="button" className="h-11 rounded-full border border-line text-sm" onClick={() => download(copy.save)}>
+                Bajar
+              </button>
+              <button type="button" className="h-11 text-sm text-muted" onClick={() => onDelete(copy.id)}>
+                Borrar
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -858,7 +1215,7 @@ function ClubList({ save, onRevoke, onCopied }: { save: SaveState; onRevoke: (na
       {members.map((member) => (
         <div key={member.name} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-3 py-2">
           <span>
-            <span className="block text-paper">{member.name}</span>
+            <span className="block text-paper">Cliente {member.customerNo} · {member.name}</span>
             <span className="block text-xs text-muted">{member.phone}</span>
           </span>
           <button type="button" className="h-11 shrink-0 text-sm text-accent" onClick={() => onRevoke(member.name)}>
@@ -877,6 +1234,7 @@ function euro(n: number): string {
 function RankRow({
   place,
   name,
+  customerNo,
   points,
   prize,
   active,
@@ -884,6 +1242,7 @@ function RankRow({
 }: {
   place: number;
   name: string;
+  customerNo: number;
   points: number;
   prize: string;
   active: boolean;
@@ -900,7 +1259,7 @@ function RankRow({
     >
       <span className="min-w-0">
         <span className="block">
-          {place}. {name}
+          {place}. {customerLabel(customerNo)} · {name}
         </span>
         <span className="block truncate text-xs text-muted">{prize}</span>
       </span>
