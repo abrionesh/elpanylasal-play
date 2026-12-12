@@ -11,7 +11,27 @@ export interface Profile {
   bote: number;
   reachedAt: number;
   lastGain: number;
+  /** Tarjeta del Club El Pan y la Sal. null = aún no se ha apuntado. */
+  club: ClubCard | null;
 }
+
+export interface ClubCard {
+  /** Sellos de la tarjeta en curso (0-6). */
+  stamps: number;
+  /** Tarjetas completadas. */
+  cycles: number;
+  /** Último día con sello (YYYY-MM-DD). */
+  lastDay: string;
+  /** Total de visitas selladas desde el alta. */
+  visits: number;
+  joinedAt: number;
+}
+
+/** Sellos para el premio intermedio y para el premio final. */
+export const CLUB_MID = 3;
+export const CLUB_FULL = 6;
+export const CLUB_MID_TITLE = "Café o bebida de cortesía";
+export const CLUB_FULL_TITLE = "Postre o entrante de cortesía";
 
 export interface Coupon {
   id: string;
@@ -127,6 +147,19 @@ function playerCode(): string {
   return `JUG-${a}${b}${n}`;
 }
 
+function normalizeClub(raw: unknown): ClubCard | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Partial<ClubCard>;
+  const stamps = typeof c.stamps === "number" ? Math.max(0, Math.min(CLUB_FULL, Math.floor(c.stamps))) : 0;
+  return {
+    stamps,
+    cycles: typeof c.cycles === "number" ? Math.max(0, Math.floor(c.cycles)) : 0,
+    lastDay: typeof c.lastDay === "string" ? c.lastDay : "",
+    visits: typeof c.visits === "number" ? Math.max(0, Math.floor(c.visits)) : 0,
+    joinedAt: typeof c.joinedAt === "number" ? c.joinedAt : 0,
+  };
+}
+
 function normalizeProfile(raw: Partial<Profile> & { name: string }): Profile {
   return {
     name: raw.name,
@@ -139,6 +172,7 @@ function normalizeProfile(raw: Partial<Profile> & { name: string }): Profile {
     bote: typeof raw.bote === "number" ? raw.bote : 2500,
     reachedAt: typeof raw.reachedAt === "number" ? raw.reachedAt : 0,
     lastGain: typeof raw.lastGain === "number" && raw.lastGain > 0 ? Math.floor(raw.lastGain) : 0,
+    club: normalizeClub(raw.club),
   };
 }
 
@@ -332,7 +366,7 @@ export function upsertName(save: SaveState, name: string): SaveState {
     activeName: clean,
     profiles: [
       ...save.profiles,
-      { name: clean, points: 0, claimed: [], coupons: [], credits: 0, turns: 0, code: playerCode(), bote: 2500, reachedAt: 0, lastGain: 0 },
+      { name: clean, points: 0, claimed: [], coupons: [], credits: 0, turns: 0, code: playerCode(), bote: 2500, reachedAt: 0, lastGain: 0, club: null },
     ],
   };
 }
@@ -600,4 +634,76 @@ export function memoryScore(moves: number, seconds: number): number {
 
 export function nextMilestone(points: number, claimed: string[]) {
   return MILESTONES.find((m) => !claimed.includes(m.id) && points < m.at) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Club El Pan y la Sal: tarjeta de sellos (sin servidor, en este dispositivo)
+// ---------------------------------------------------------------------------
+
+export function clubToday(now = new Date()): string {
+  return localDay(now);
+}
+
+/**
+ * Código del día que la barra enseña al cliente al cobrar. Se deriva del PIN
+ * de barra y de la fecha: cambia cada día y no se puede deducir sin el PIN.
+ */
+export function clubDayCode(pin: string, day: string): string {
+  if (!pin) return "";
+  let h = 2166136261;
+  const text = `club|${pin}|${day}`;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return String(h % 10000).padStart(4, "0");
+}
+
+function withProfile(save: SaveState, name: string, next: Profile): SaveState {
+  return { ...save, profiles: save.profiles.map((p) => (p.name === name ? next : p)) };
+}
+
+function clubCoupon(title: string, note: string, owner: string, now: number, tag: string): Coupon {
+  return { id: `club-${tag}-${now}-${owner}`, code: courtesyCode(), title, note, createdAt: now, redeemedAt: null, owner };
+}
+
+export type ClubResult = { save: SaveState; ok: boolean; message: string };
+
+/** Alta en el Club. Da el sello de bienvenida en el momento. */
+export function joinClub(save: SaveState, now = Date.now()): ClubResult {
+  const profile = activeProfile(save);
+  if (!profile) return { save, ok: false, message: "Escribe tu nombre primero." };
+  if (profile.club) return { save, ok: false, message: "Ya estás en el Club." };
+  const club: ClubCard = { stamps: 1, cycles: 0, lastDay: clubToday(new Date(now)), visits: 1, joinedAt: now };
+  return {
+    save: withProfile(save, profile.name, { ...profile, club }),
+    ok: true,
+    message: "Bienvenido al Club. Ya tienes tu primer sello.",
+  };
+}
+
+/** Sello por visita. Requiere el código del día que da la barra. Uno por día. */
+export function stampClub(save: SaveState, code: string, now = Date.now()): ClubResult {
+  const profile = activeProfile(save);
+  if (!profile || !profile.club) return { save, ok: false, message: "Primero apúntate al Club." };
+  if (!save.staffPin) return { save, ok: false, message: "La barra aún no ha creado su PIN." };
+  const day = clubToday(new Date(now));
+  if (profile.club.lastDay === day) return { save, ok: false, message: "Hoy ya tienes tu sello. Vuelve en tu próxima visita." };
+  if (code.trim() !== clubDayCode(save.staffPin, day)) return { save, ok: false, message: "Código incorrecto. Pídelo en barra." };
+  let stamps = profile.club.stamps + 1;
+  let cycles = profile.club.cycles;
+  const coupons = [...profile.coupons];
+  let message = `Sello ${stamps} de ${CLUB_FULL}.`;
+  if (stamps === CLUB_MID) {
+    coupons.unshift(clubCoupon(CLUB_MID_TITLE, "Premio del Club en tu 3.ª visita. Se enseña en barra.", profile.name, now, `m${cycles}`));
+    message = "Sello 3. Tienes una bebida o un café de cortesía en Vales.";
+  }
+  if (stamps >= CLUB_FULL) {
+    coupons.unshift(clubCoupon(CLUB_FULL_TITLE, "Premio del Club en tu 6.ª visita. Se enseña en barra.", profile.name, now, `f${cycles}`));
+    stamps = 0;
+    cycles += 1;
+    message = "Sello 6. Tienes un postre o entrante de cortesía en Vales. Tarjeta nueva.";
+  }
+  const club: ClubCard = { ...profile.club, stamps, cycles, lastDay: day, visits: profile.club.visits + 1 };
+  return { save: withProfile(save, profile.name, { ...profile, coupons, club }), ok: true, message };
 }

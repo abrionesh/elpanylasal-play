@@ -8,12 +8,15 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { ClubView } from "@/components/play/ClubView";
 import { ManagerGuide } from "@/components/play/ManagerGuide";
 import { EVENT_PRIZES, EXTRA_GAMES, GAMES, MILESTONES, SCORE_BASE, SYMBOLS, catalogCost, formatPts, payout, type GameId } from "@/lib/play/content";
 import {
   activeProfile,
   allCoupons,
   bankPoints,
+  clubDayCode,
+  clubToday,
   closeRanking,
   EMPTY_SAVE,
   grantTurn,
@@ -38,7 +41,7 @@ import {
 import { tone, unlockAudio } from "@/lib/play/sound";
 import { MemoryGame, QuizGame, ReflexGame, ScratchGame, SlotGame, WheelGame } from "./games";
 
-type View = "home" | "about" | "ranking" | "ficha" | "coupons" | "staff" | "tabla" | GameId;
+type View = "home" | "about" | "ranking" | "ficha" | "club" | "coupons" | "staff" | "tabla" | GameId;
 
 export function PlayApp() {
   const [save, setSave] = useState<SaveState>(EMPTY_SAVE);
@@ -49,7 +52,7 @@ export function PlayApp() {
   const [staffOpen, setStaffOpen] = useState(false);
   const [pinDraft, setPinDraft] = useState("");
   const [pinError, setPinError] = useState("");
-  const [staffTab, setStaffTab] = useState<"permisos" | "guia" | "canje">("permisos");
+  const [staffTab, setStaffTab] = useState<"permisos" | "guia" | "canje" | "sello">("permisos");
   const [switchOpen, setSwitchOpen] = useState(false);
   const [resetAsk, setResetAsk] = useState(false);
   const [resetNote, setResetNote] = useState("");
@@ -446,9 +449,12 @@ export function PlayApp() {
             </section>
           )}
 
-          <nav className="grid grid-cols-3 gap-2">
+          <nav className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <button type="button" className="flex h-12 items-center justify-center gap-1 rounded-full border border-line text-sm" onClick={() => setView("ranking")}>
               <Trophy className="size-4" /> Ranking
+            </button>
+            <button type="button" className="flex h-12 items-center justify-center gap-1 rounded-full border border-accent text-sm text-accent" onClick={() => setView("club")}>
+              <Sparkles className="size-4" /> Club
             </button>
             <button type="button" className="flex h-12 items-center justify-center gap-1 rounded-full border border-line text-sm" onClick={() => setView("coupons")}>
               <Gift className="size-4" /> Vales
@@ -537,6 +543,8 @@ export function PlayApp() {
         </section>
       )}
 
+      {view === "club" && <ClubView save={save} onCommit={commit} onBack={() => setView("home")} />}
+
       {view === "coupons" && (
         <section className="grid gap-3">
           <h2 className="font-display text-2xl">Vales de cortesía</h2>
@@ -605,7 +613,7 @@ export function PlayApp() {
           )}
           {staffOpen && (
             <>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-2">
                 <button type="button" className={"h-11 rounded-full border text-sm " + (staffTab === "permisos" ? "border-accent text-accent" : "border-line")} onClick={() => setStaffTab("permisos")}>
                   Permisos
                 </button>
@@ -615,7 +623,17 @@ export function PlayApp() {
                 <button type="button" className={"h-11 rounded-full border text-sm " + (staffTab === "canje" ? "border-accent text-accent" : "border-line")} onClick={() => setStaffTab("canje")}>
                   Canje
                 </button>
+                <button type="button" className={"h-11 rounded-full border text-sm " + (staffTab === "sello" ? "border-accent text-accent" : "border-line")} onClick={() => setStaffTab("sello")}>
+                  Sello
+                </button>
               </div>
+              {staffTab === "sello" && (
+                <section className="grid gap-2 rounded-2xl border border-line bg-surface p-4 text-center">
+                  <p className="text-sm text-muted">Código del Club de hoy. Díselo al cliente al cobrar.</p>
+                  <p className="font-mono text-5xl tracking-[0.3em]">{clubDayCode(save.staffPin, clubToday())}</p>
+                  <p className="text-xs text-muted">Cambia cada día y solo sirve para un sello por cliente y día.</p>
+                </section>
+              )}
               {staffTab === "permisos" && (
                 <section className="grid gap-2">
                   <h3 className="text-lg text-paper">Permisos de juegos</h3>
