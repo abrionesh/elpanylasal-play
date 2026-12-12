@@ -1,0 +1,38 @@
+{
+  "url": "http://127.0.0.1:8081/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "ConfIA360 Play — El Pan y la Sal",
+      "hasCanvas": false,
+      "bodyTextLen": 621,
+      "bodyTextHash": "b8b8f31396ba829d7fe70e6bafcee38a5e61db84a4b01e8b35b64931e44a351e",
+      "bodyTextPrefix": "CONFIA360 PLAY El Pan y la Sal ¿QUIÉN JUEGA? Entrar Evento 12/12",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "ConfIA360 Play — El Pan y la Sal",
+      "hasCanvas": false,
+      "bodyTextLen": 621,
+      "bodyTextHash": "b8b8f31396ba829d7fe70e6bafcee38a5e61db84a4b01e8b35b64931e44a351e",
+      "bodyTextPrefix": "CONFIA360 PLAY El Pan y la Sal ¿QUIÉN JUEGA? Entrar Evento 12/12",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-built.json",
+  "divergesFromBaseline": false,
+  "baselineReasons": []
+}

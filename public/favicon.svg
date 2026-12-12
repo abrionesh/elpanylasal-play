@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="ConfIA360 Play">
+  <rect width="32" height="32" rx="6" fill="#120E0B"/>
+  <ellipse cx="16" cy="18.2" rx="10.2" ry="8.1" fill="#C45C26"/>
+  <path d="M8.4 17.4h15.2M16 11.4v8.4" fill="none" stroke="#F4EFE6" stroke-width="2.2" stroke-linecap="round"/>
+</svg>
