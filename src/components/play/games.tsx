@@ -261,7 +261,7 @@ export function SlotGame({
         onClick={spin}
         disabled={spinning || locked || closed || noTurns}
       >
-        {closed ? blockedLabel || "Fuera de horario" : locked ? "Entra con tu nombre" : noTurns ? "Sin turnos · compra abajo" : "Tirar · 1 turno"}
+        {closed ? blockedLabel || "Fuera de horario" : locked ? "Entra en el club" : noTurns ? "Sin turnos · compra abajo" : "Tirar · 1 turno"}
       </button>
       <button type="button" className="h-12 rounded-full border border-accent font-semibold text-accent" onClick={onBuy}>
         Comprar turnos

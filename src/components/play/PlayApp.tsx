@@ -25,12 +25,15 @@ import {
   projectedPrize,
   ranked,
   redeemCoupon,
+  registerPlayer,
   reopenRanking,
   resetDemo,
+  revokePlayer,
   settleWheel,
   spendTurn,
-  upsertName,
   writeSave,
+  clubExport,
+  mayPlay,
   type House,
   type SaleKind,
   type SaveState,
@@ -45,11 +48,16 @@ export function PlayApp() {
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<View>("home");
   const [draft, setDraft] = useState("");
+  const [phone, setPhone] = useState("");
+  const [consentPlay, setConsentPlay] = useState(false);
+  const [consentClub, setConsentClub] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [revokeAsk, setRevokeAsk] = useState(false);
   const [notice, setNotice] = useState("");
   const [staffOpen, setStaffOpen] = useState(false);
   const [pinDraft, setPinDraft] = useState("");
   const [pinError, setPinError] = useState("");
-  const [staffTab, setStaffTab] = useState<"permisos" | "guia" | "canje">("permisos");
+  const [staffTab, setStaffTab] = useState<"club" | "permisos" | "guia" | "canje">("permisos");
   const [switchOpen, setSwitchOpen] = useState(false);
   const [resetAsk, setResetAsk] = useState(false);
   const [resetNote, setResetNote] = useState("");
@@ -104,9 +112,35 @@ export function PlayApp() {
   const commit = useCallback((next: SaveState) => setSave(next), []);
 
   function ensureName() {
-    if (profile) return true;
-    setNotice("Escribe cómo te llamas en barra. Dos letras bastan.");
+    if (mayPlay(profile)) return true;
+    setJoinOpen(true);
+    setNotice("Para jugar hace falta el nombre, el teléfono y aceptar el club.");
     return false;
+  }
+
+  function join() {
+    const result = registerPlayer(save, draft, phone, consentPlay, consentClub);
+    if (result.error) {
+      setNotice(result.error);
+      return;
+    }
+    commit(result.save);
+    setPhone("");
+    setConsentPlay(false);
+    setConsentClub(false);
+    setJoinOpen(false);
+    setRevokeAsk(false);
+    setNotice("");
+  }
+
+  function revoke(name: string) {
+    commit(revokePlayer(save, name));
+    setRevokeAsk(false);
+    setJoinOpen(false);
+    setConsentPlay(false);
+    setConsentClub(false);
+    setPhone("");
+    setNotice("Revocado. El teléfono se ha borrado y ya no está en el club.");
   }
 
   function openFicha(name: string) {
@@ -195,24 +229,6 @@ export function PlayApp() {
     else setNotice("Nada esta vez");
   }
 
-  function saveName() {
-    if (save.closedAt) {
-      setNotice("El reparto ya está cerrado.");
-      return;
-    }
-    const next = upsertName(save, draft);
-    if (next.activeName === save.activeName && !activeProfile(next)) {
-      setNotice("El nombre necesita al menos 2 letras.");
-      return;
-    }
-    if (next === save && draft.trim().length < 2) {
-      setNotice("El nombre necesita al menos 2 letras.");
-      return;
-    }
-    commit(upsertName(save, draft));
-    setNotice("");
-  }
-
   function wipeDemo() {
     commit(resetDemo(save));
     setDraft("");
@@ -298,7 +314,7 @@ export function PlayApp() {
       {view === "home" && (
         <div className="grid gap-6 md:grid-cols-[minmax(0,32rem)_minmax(16rem,1fr)] md:items-start">
           <div className="grid gap-3">
-          {profile ? (
+          {mayPlay(profile) && !joinOpen ? (
             <section className="grid gap-2">
               <button
                 type="button"
@@ -306,12 +322,12 @@ export function PlayApp() {
                 onClick={() => setSwitchOpen((open) => !open)}
                 aria-expanded={switchOpen}
               >
-                <span>Jugador · {profile.name}</span>
+                <span>Jugador · {profile?.name}</span>
                 <span className="font-semibold text-accent">{switchOpen ? "Cerrar" : "Cambiar"}</span>
               </button>
               {switchOpen && (
                 <div className="grid gap-2">
-                  {save.profiles.map((row) => (
+                  {save.profiles.filter((row) => row.club).map((row) => (
                     <button
                       key={row.name}
                       type="button"
@@ -326,42 +342,35 @@ export function PlayApp() {
                       <span className="text-muted">{row.credits} turnos</span>
                     </button>
                   ))}
-                  <div className="flex gap-2">
-                    <input
-                      id="nombre"
-                      value={draft}
-                      maxLength={24}
-                      onChange={(e) => setDraft(e.target.value)}
-                      placeholder="Nuevo nombre"
-                      className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-bg px-3 text-paper outline-none"
-                    />
-                    <button type="button" className="h-12 rounded-2xl bg-accent px-4 font-semibold text-ink" onClick={saveName}>
-                      Añadir
+                  <button type="button" className="h-12 rounded-2xl border border-line text-sm" onClick={() => { setJoinOpen(true); setDraft(""); setSwitchOpen(false); }}>
+                    Otro cliente
+                  </button>
+                  {!revokeAsk ? (
+                    <button type="button" className="h-11 text-left text-sm text-muted" onClick={() => setRevokeAsk(true)}>
+                      Revocar datos y salir del club
                     </button>
-                  </div>
+                  ) : (
+                    <button type="button" className="h-12 rounded-2xl border border-accent text-sm text-accent" onClick={() => profile && revoke(profile.name)}>
+                      Sí, borrar teléfono y salir del club
+                    </button>
+                  )}
                 </div>
               )}
             </section>
           ) : (
-            <section className="rounded-2xl border border-accent bg-surface p-3">
-              <label className="text-xs tracking-wide text-accent uppercase" htmlFor="nombre">
-                ¿Quién juega?
-              </label>
-              <div className="mt-2 flex gap-2">
-                <input
-                  id="nombre"
-                  value={draft}
-                  maxLength={24}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Tu nombre"
-                  className="h-12 min-w-0 flex-1 rounded-2xl border border-line bg-bg px-3 text-paper outline-none"
-                />
-                <button type="button" className="h-12 rounded-2xl bg-accent px-4 font-semibold text-ink" onClick={saveName}>
-                  Entrar
-                </button>
-              </div>
-              {notice && <p className="mt-2 text-sm text-accent">{notice}</p>}
-            </section>
+            <JoinCard
+              name={draft}
+              phone={phone}
+              consentPlay={consentPlay}
+              consentClub={consentClub}
+              onName={setDraft}
+              onPhone={setPhone}
+              onConsentPlay={setConsentPlay}
+              onConsentClub={setConsentClub}
+              onJoin={join}
+              onCancel={mayPlay(profile) ? () => setJoinOpen(false) : undefined}
+              notice={notice}
+            />
           )}
 
           {gate.limited && (
@@ -369,11 +378,11 @@ export function PlayApp() {
               {gate.headline}. {gate.detail}.
             </p>
           )}
-          {profile && notice && <p className="text-sm text-accent">{notice}</p>}
+          {mayPlay(profile) && !joinOpen && notice && <p className="text-sm text-accent">{notice}</p>}
 
           <SlotGame
             sound={save.soundOn}
-            locked={!profile}
+            locked={!mayPlay(profile)}
             closed={!gate.open || save.closedAt != null}
             blockedLabel={save.closedAt ? "Reparto cerrado" : undefined}
             eventLabel={save.house.playDate ? `Evento ${formatPlayDate(save.house.playDate)}` : "Evento del local"}
@@ -507,7 +516,7 @@ export function PlayApp() {
       {view === "ficha" && profile && (
         <section className="grid gap-3">
           <h2 className="font-display text-2xl">{profile.name}</h2>
-          <p className="font-mono text-sm text-muted">{profile.code}</p>
+          <p className="font-mono text-sm text-muted">{profile.code}{profile.phone ? ` · ${profile.phone}` : ""}</p>
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-2xl border border-accent/60 bg-surface px-3 py-2">
               <p className="text-xs text-accent">Puntos</p>
@@ -532,6 +541,15 @@ export function PlayApp() {
             <BuyTurn name="Cerveza / refresco" price={save.house.cerveza} turns={save.house.beerTurns} onClick={() => buy("cerveza")} />
           </div>
           {notice && <p className="text-sm text-accent">{notice}</p>}
+          {!revokeAsk ? (
+            <button type="button" className="h-11 text-left text-sm text-muted" onClick={() => setRevokeAsk(true)}>
+              Revocar datos y salir del club
+            </button>
+          ) : (
+            <button type="button" className="h-12 rounded-2xl border border-accent text-sm text-accent" onClick={() => revoke(profile.name)}>
+              Sí, borrar teléfono y salir del club
+            </button>
+          )}
           <button type="button" className="h-12 rounded-full bg-accent font-semibold text-ink" onClick={() => setView("home")}>
             Volver a jugar
           </button>
@@ -606,9 +624,12 @@ export function PlayApp() {
           )}
           {staffOpen && (
             <>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-2">
+                <button type="button" className={"h-11 rounded-full border text-sm " + (staffTab === "club" ? "border-accent text-accent" : "border-line")} onClick={() => setStaffTab("club")}>
+                  Club
+                </button>
                 <button type="button" className={"h-11 rounded-full border text-sm " + (staffTab === "permisos" ? "border-accent text-accent" : "border-line")} onClick={() => setStaffTab("permisos")}>
-                  Permisos
+                  Juegos
                 </button>
                 <button type="button" className={"h-11 rounded-full border text-sm " + (staffTab === "guia" ? "border-accent text-accent" : "border-line")} onClick={() => setStaffTab("guia")}>
                   Guía
@@ -617,6 +638,7 @@ export function PlayApp() {
                   Canje
                 </button>
               </div>
+              {staffTab === "club" && <ClubList save={save} onRevoke={revoke} onCopied={() => setNotice("Lista del club copiada.")} />}
               {staffTab === "permisos" && (
                 <section className="grid gap-2">
                   <h3 className="text-lg text-paper">Permisos de juegos</h3>
@@ -735,6 +757,116 @@ export function PlayApp() {
         </div>
       )}
     </main>
+  );
+}
+
+function JoinCard({
+  name,
+  phone,
+  consentPlay,
+  consentClub,
+  onName,
+  onPhone,
+  onConsentPlay,
+  onConsentClub,
+  onJoin,
+  onCancel,
+  notice,
+}: {
+  name: string;
+  phone: string;
+  consentPlay: boolean;
+  consentClub: boolean;
+  onName: (value: string) => void;
+  onPhone: (value: string) => void;
+  onConsentPlay: (value: boolean) => void;
+  onConsentClub: (value: boolean) => void;
+  onJoin: () => void;
+  onCancel?: () => void;
+  notice: string;
+}) {
+  return (
+    <section className="grid gap-3 rounded-2xl border border-accent bg-surface p-3">
+      <div>
+        <p className="text-xs tracking-wide text-accent uppercase">Alta en el club</p>
+        <p className="mt-1 text-sm text-muted">
+          El Pan y la Sal pide el nombre y el teléfono para esta partida y para el club. Se quedan en esta tablet. No se marcan solos.
+        </p>
+      </div>
+      <label className="grid gap-1 text-sm" htmlFor="nombre">
+        Nombre
+        <input
+          id="nombre"
+          value={name}
+          maxLength={24}
+          onChange={(e) => onName(e.target.value)}
+          placeholder="Cómo te llaman en barra"
+          className="h-12 rounded-2xl border border-line bg-bg px-3 text-paper outline-none"
+        />
+      </label>
+      <label className="grid gap-1 text-sm" htmlFor="telefono">
+        Teléfono
+        <input
+          id="telefono"
+          value={phone}
+          inputMode="tel"
+          autoComplete="tel"
+          maxLength={16}
+          onChange={(e) => onPhone(e.target.value)}
+          placeholder="600 000 000"
+          className="h-12 rounded-2xl border border-line bg-bg px-3 text-paper outline-none"
+        />
+      </label>
+      <label className="flex items-start gap-3 text-sm">
+        <input type="checkbox" className="mt-1 size-5 accent-[#f0c14b]" checked={consentPlay} onChange={(e) => onConsentPlay(e.target.checked)} />
+        <span>Acepto que usen mi nombre y mi teléfono para esta partida.</span>
+      </label>
+      <label className="flex items-start gap-3 text-sm">
+        <input type="checkbox" className="mt-1 size-5 accent-[#f0c14b]" checked={consentClub} onChange={(e) => onConsentClub(e.target.checked)} />
+        <span>Entro en el club y acepto que guarden mi teléfono para futuras campañas del local.</span>
+      </label>
+      <p className="text-xs text-muted">Si no aceptas, no juegas. Puedes revocarlo después: se borra el teléfono y sales del club.</p>
+      {notice && <p className="text-sm text-accent">{notice}</p>}
+      <button type="button" className="h-12 rounded-2xl bg-accent font-semibold text-ink" onClick={onJoin}>
+        Entrar
+      </button>
+      {onCancel && (
+        <button type="button" className="h-11 text-sm text-muted" onClick={onCancel}>
+          Cancelar
+        </button>
+      )}
+    </section>
+  );
+}
+
+function ClubList({ save, onRevoke, onCopied }: { save: SaveState; onRevoke: (name: string) => void; onCopied: () => void }) {
+  const members = save.profiles.filter((p) => p.club && p.phone && p.revokedAt == null);
+  return (
+    <section className="grid gap-2">
+      <h3 className="text-lg text-paper">Clientes del club</h3>
+      <p className="text-sm text-muted">Solo quien aceptó y no ha revocado. El teléfono no sale de esta tablet.</p>
+      <button
+        type="button"
+        className="h-11 rounded-full border border-line text-sm"
+        onClick={() => {
+          void navigator.clipboard.writeText(clubExport(save)).then(onCopied);
+        }}
+      >
+        Copiar lista
+      </button>
+      {members.length === 0 && <p className="text-sm text-muted">Aún no hay altas.</p>}
+      {members.map((member) => (
+        <div key={member.name} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-3 py-2">
+          <span>
+            <span className="block text-paper">{member.name}</span>
+            <span className="block text-xs text-muted">{member.phone}</span>
+          </span>
+          <button type="button" className="h-11 shrink-0 text-sm text-accent" onClick={() => onRevoke(member.name)}>
+            Revocar
+          </button>
+        </div>
+      ))}
+    </section>
   );
 }
 

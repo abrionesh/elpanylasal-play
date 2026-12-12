@@ -11,6 +11,12 @@ export interface Profile {
   bote: number;
   reachedAt: number;
   lastGain: number;
+  /** Teléfono español de 9 cifras. Vacío si se revocó. */
+  phone: string;
+  /** En el club y con el uso de datos aceptado. */
+  club: boolean;
+  consentAt: number | null;
+  revokedAt: number | null;
 }
 
 export interface Coupon {
@@ -139,6 +145,10 @@ function normalizeProfile(raw: Partial<Profile> & { name: string }): Profile {
     bote: typeof raw.bote === "number" ? raw.bote : 2500,
     reachedAt: typeof raw.reachedAt === "number" ? raw.reachedAt : 0,
     lastGain: typeof raw.lastGain === "number" && raw.lastGain > 0 ? Math.floor(raw.lastGain) : 0,
+    phone: typeof raw.phone === "string" ? raw.phone.replace(/\D/g, "").slice(-9) : "",
+    club: raw.club === true && typeof raw.phone === "string" && raw.phone.replace(/\D/g, "").length >= 9 && raw.revokedAt == null,
+    consentAt: typeof raw.consentAt === "number" ? raw.consentAt : null,
+    revokedAt: typeof raw.revokedAt === "number" ? raw.revokedAt : null,
   };
 }
 
@@ -327,14 +337,83 @@ export function upsertName(save: SaveState, name: string): SaveState {
   if (clean.length < 2) return save;
   const found = save.profiles.find((p) => p.name.toLowerCase() === clean.toLowerCase());
   if (found) return { ...save, activeName: found.name };
-  return {
-    ...save,
-    activeName: clean,
-    profiles: [
-      ...save.profiles,
-      { name: clean, points: 0, claimed: [], coupons: [], credits: 0, turns: 0, code: playerCode(), bote: 2500, reachedAt: 0, lastGain: 0 },
-    ],
+  return save;
+}
+
+/** 9 cifras españolas, con o sin +34. */
+export function normalizePhone(input: string): string | null {
+  const digits = input.replace(/\D/g, "");
+  const local = digits.startsWith("34") && digits.length === 11 ? digits.slice(2) : digits;
+  return /^[6789]\d{8}$/.test(local) ? local : null;
+}
+
+export function mayPlay(profile: Profile | null): boolean {
+  return Boolean(profile && profile.club && profile.phone && profile.revokedAt == null);
+}
+
+export function registerPlayer(
+  save: SaveState,
+  name: string,
+  phone: string,
+  consentPlay: boolean,
+  consentClub: boolean,
+  now = Date.now(),
+): { save: SaveState; error: string | null } {
+  if (save.closedAt) return { save, error: "El reparto ya está cerrado." };
+  const clean = name.trim().slice(0, 24);
+  if (clean.length < 2) return { save, error: "El nombre necesita al menos 2 letras." };
+  const tel = normalizePhone(phone);
+  if (!tel) return { save, error: "El teléfono debe tener 9 cifras. Vale con +34." };
+  if (!consentPlay || !consentClub) {
+    return { save, error: "Para jugar hay que aceptar los datos y entrar en el club. Si no aceptas, no pasa nada: no juegas." };
+  }
+  const taken = save.profiles.find((p) => p.phone === tel && p.club && p.name.toLowerCase() !== clean.toLowerCase());
+  if (taken) return { save, error: `Ese teléfono ya está en el club a nombre de ${taken.name}.` };
+  const found = save.profiles.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+  const nextProfile: Profile = {
+    name: found?.name ?? clean,
+    points: found?.points ?? 0,
+    claimed: found?.claimed ?? [],
+    coupons: found?.coupons ?? [],
+    credits: found?.credits ?? 0,
+    turns: found?.turns ?? 0,
+    code: found?.code ?? playerCode(),
+    bote: found?.bote ?? 2500,
+    reachedAt: found?.reachedAt ?? 0,
+    lastGain: found?.lastGain ?? 0,
+    phone: tel,
+    club: true,
+    consentAt: now,
+    revokedAt: null,
   };
+  const profiles = found
+    ? save.profiles.map((p) => (p.name === found.name ? nextProfile : p))
+    : [...save.profiles, nextProfile];
+  return { save: { ...save, activeName: nextProfile.name, profiles }, error: null };
+}
+
+/** Saca del club y borra el teléfono. Si aún no hay partida, borra la ficha. */
+export function revokePlayer(save: SaveState, name: string, now = Date.now()): SaveState {
+  const profile = save.profiles.find((p) => p.name === name);
+  if (!profile) return save;
+  const drop = profile.points <= 0 && profile.turns === 0 && profile.coupons.length === 0;
+  const profiles = drop
+    ? save.profiles.filter((p) => p.name !== name)
+    : save.profiles.map((p) => (p.name === name ? { ...p, phone: "", club: false, revokedAt: now } : p));
+  const activeName = drop && save.activeName === name ? "" : save.activeName;
+  return { ...save, activeName, profiles };
+}
+
+export function clubMembers(save: SaveState): Profile[] {
+  return save.profiles.filter((p) => p.club && p.phone && p.revokedAt == null);
+}
+
+export function clubExport(save: SaveState): string {
+  const lines = clubMembers(save).map((p) => {
+    const when = p.consentAt ? new Date(p.consentAt).toLocaleString("es-ES") : "";
+    return `${p.name};${p.phone};${when}`;
+  });
+  return ["Club El Pan y la Sal", "Nombre;Teléfono;Alta", ...lines].join("\n");
 }
 
 export function drawPrize() {
@@ -380,7 +459,7 @@ export function scoreLine(line: [SymbolId, SymbolId, SymbolId]): { points: numbe
 export function playSpin(save: SaveState, gained: number): SaveState {
   if (save.closedAt) return save;
   const profile = activeProfile(save);
-  if (!profile || profile.credits < SPIN_COST) return save;
+  if (!profile || profile.credits < SPIN_COST || !mayPlay(profile)) return save;
   const withPoints = bankPoints(save, gained);
   const current = activeProfile(withPoints);
   if (!current) return save;
@@ -433,7 +512,7 @@ export function doubleCredits(save: SaveState): SaveState {
 export function spendTurn(save: SaveState): SaveState | null {
   if (save.closedAt) return null;
   const profile = activeProfile(save);
-  if (!profile || profile.credits < SPIN_COST) return null;
+  if (!profile || profile.credits < SPIN_COST || !mayPlay(profile)) return null;
   return {
     ...save,
     profiles: save.profiles.map((p) =>
