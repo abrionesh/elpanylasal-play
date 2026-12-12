@@ -55,7 +55,22 @@ export function PlayApp() {
   const [resetNote, setResetNote] = useState("");
   const [now, setNow] = useState(() => new Date());
   const [flash, setFlash] = useState<{ amount: string; title: string; kicker: string; key: number } | null>(null);
+  const [installEvent, setInstallEvent] = useState<Event & { prompt: () => Promise<void> } | null>(null);
   const flashTimer = useRef(0);
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const onPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallEvent(event as Event & { prompt: () => Promise<void> });
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+  }, []);
 
   useEffect(() => {
     const loaded = loadSave();
@@ -164,7 +179,6 @@ export function PlayApp() {
     if (save.soundOn) tone(620, 140);
     setNotice(points > 0 ? `+${points} puntos de cortesía` : "Sin puntos esta vez");
     if (points > 0) showBag(next, points);
-    setView("home");
   }
 
   function finishWheel(points: number, _label: string, loseTurn?: boolean) {
@@ -179,7 +193,6 @@ export function PlayApp() {
       showBag(next, points);
     } else if (points < 0) setNotice(`${points} puntos · ahora ${Math.max(0, (profile?.points ?? 0) + points)}`);
     else setNotice("Nada esta vez");
-    setView("home");
   }
 
   function saveName() {
@@ -233,12 +246,13 @@ export function PlayApp() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col overflow-x-clip px-4 pb-10 pt-6">
+    <main className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col overflow-x-clip px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-8">
       <header className="mb-3 flex items-center justify-between gap-3">
         <div>
           <p className="text-xs tracking-[0.16em] text-accent uppercase">ConfIA360 Play</p>
           <h1 className="text-xl leading-none text-paper">El Pan y la Sal</h1>
         </div>
+        <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           aria-label={save.soundOn ? "Silenciar" : "Activar sonido"}
@@ -250,8 +264,22 @@ export function PlayApp() {
         >
           {save.soundOn ? <Volume2 className="size-5" /> : <VolumeX className="size-5" />}
         </button>
+        {installEvent && (
+          <button
+            type="button"
+            className="h-11 rounded-full border border-accent px-3 text-sm text-accent"
+            onClick={() => {
+              void installEvent.prompt();
+              setInstallEvent(null);
+            }}
+          >
+            Instalar
+          </button>
+        )}
+        </div>
       </header>
 
+      <div className={view === "home" ? "w-full" : "mx-auto w-full max-w-lg"}>
       {view !== "home" && (
         <button
           type="button"
@@ -265,9 +293,11 @@ export function PlayApp() {
           Volver
         </button>
       )}
+      {view !== "home" && notice && <p className="mb-3 text-sm text-accent">{notice}</p>}
 
       {view === "home" && (
-        <div className="grid gap-3">
+        <div className="grid gap-6 md:grid-cols-[minmax(0,32rem)_minmax(16rem,1fr)] md:items-start">
+          <div className="grid gap-3">
           {profile ? (
             <section className="grid gap-2">
               <button
@@ -368,6 +398,8 @@ export function PlayApp() {
             }}
           />
 
+          </div>
+          <div className="grid content-start gap-3">
           {save.closedAt != null && (
             <p className="rounded-2xl border border-accent px-3 py-2 text-sm text-accent">
               Reparto cerrado. Los premios siguen el orden de puntos.
@@ -438,16 +470,17 @@ export function PlayApp() {
             <ShieldCheck className="mr-1 inline size-4" />
             Barra y guía
           </button>
+          </div>
         </div>
       )}
 
-      {view === "quiz" && <QuizGame sound={save.soundOn} onDone={finishSession} />}
-      {view === "memory" && <MemoryGame onDone={finishSession} />}
-      {view === "reflex" && <ReflexGame onDone={finishSession} />}
+      {view === "quiz" && <QuizGame sound={save.soundOn} onDone={finishSession} onExit={() => setView("home")} />}
+      {view === "memory" && <MemoryGame onDone={finishSession} onExit={() => setView("home")} />}
+      {view === "reflex" && <ReflexGame onDone={finishSession} onExit={() => setView("home")} />}
       {view === "wheel" && (
-        <WheelGame sound={save.soundOn} onDone={finishWheel} />
+        <WheelGame sound={save.soundOn} onDone={finishWheel} onExit={() => setView("home")} />
       )}
-      {view === "scratch" && <ScratchGame onDone={finishSession} />}
+      {view === "scratch" && <ScratchGame onDone={finishSession} onExit={() => setView("home")} />}
 
       {view === "ranking" && (
         <section className="grid gap-2">
@@ -689,6 +722,7 @@ export function PlayApp() {
           )}
         </section>
       )}
+      </div>
       {flash && (
         <div key={flash.key} className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-bg/75 px-6" role="status">
           <div className="prize-fx-card relative w-full max-w-xs overflow-hidden rounded-3xl border border-accent bg-surface px-6 py-7 text-center">

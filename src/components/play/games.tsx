@@ -271,17 +271,18 @@ export function SlotGame({
   );
 }
 
-export function QuizGame({ sound, onDone }: { sound: boolean; onDone: (points: number) => void }) {
+export function QuizGame({ sound, onDone, onExit }: { sound: boolean; onDone: (points: number) => void; onExit: () => void }) {
   const [questions] = useState<QuizQuestion[]>(() => pickQuiz(5));
   const [index, setIndex] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
+  const [finished, setFinished] = useState(false);
   const [score, setScore] = useState(0);
   const scoreRef = useRef(0);
   const askedAt = useRef(typeof performance === "undefined" ? 0 : performance.now());
   const question = questions[index];
 
   function choose(option: number) {
-    if (picked != null || !question) return;
+    if (picked != null || !question || finished) return;
     const seconds = (performance.now() - askedAt.current) / 1000;
     const right = option === question.answer;
     const gain = right ? Math.max(50, 150 - Math.floor(seconds * 10)) : 0;
@@ -291,6 +292,7 @@ export function QuizGame({ sound, onDone }: { sound: boolean; onDone: (points: n
     if (sound) tone(right ? 640 : 220, 120);
     window.setTimeout(() => {
       if (index + 1 >= questions.length) {
+        setFinished(true);
         onDone(drawPrize().points);
         return;
       }
@@ -334,14 +336,16 @@ export function QuizGame({ sound, onDone }: { sound: boolean; onDone: (points: n
           );
         })}
       </div>
+      {finished && <LeaveButton onExit={onExit} />}
     </section>
   );
 }
 
-export function MemoryGame({ onDone }: { onDone: (points: number) => void }) {
+export function MemoryGame({ onDone, onExit }: { onDone: (points: number) => void; onExit: () => void }) {
   const deck = useRef(shuffle([...SYMBOLS.slice(0, 4), ...SYMBOLS.slice(0, 4)].map((symbol) => symbol.id)));
   const [open, setOpen] = useState<number[]>([]);
   const [matched, setMatched] = useState<SymbolId[]>([]);
+  const [ended, setEnded] = useState(false);
   const lock = useRef(false);
   const finished = useRef(false);
 
@@ -358,6 +362,7 @@ export function MemoryGame({ onDone }: { onDone: (points: number) => void }) {
       setOpen([]);
       if (found.length === 4 && !finished.current) {
         finished.current = true;
+        setEnded(true);
         window.setTimeout(() => onDone(drawPrize().points), 400);
       }
       return;
@@ -387,22 +392,27 @@ export function MemoryGame({ onDone }: { onDone: (points: number) => void }) {
           );
         })}
       </div>
+      {ended && <LeaveButton onExit={onExit} />}
     </section>
   );
 }
 
-export function ReflexGame({ onDone }: { onDone: (points: number) => void }) {
+export function ReflexGame({ onDone, onExit }: { onDone: (points: number) => void; onExit: () => void }) {
   const [left, setLeft] = useState(14);
   const [fresh, setFresh] = useState(true);
   const [score, setScore] = useState(0);
   const [round, setRound] = useState(0);
+  const [ended, setEnded] = useState(false);
   const scoreRef = useRef(0);
   const claimed = useRef(-1);
   const finish = useRef(onDone);
   finish.current = onDone;
 
   useEffect(() => {
-    const end = window.setTimeout(() => finish.current(drawPrize().points), 14000);
+    const end = window.setTimeout(() => {
+      setEnded(true);
+      finish.current(drawPrize().points);
+    }, 14000);
     const clock = window.setInterval(() => setLeft((value) => Math.max(0, value - 1)), 1000);
     const swap = window.setInterval(() => {
       setFresh(Math.random() > 0.35);
@@ -416,7 +426,7 @@ export function ReflexGame({ onDone }: { onDone: (points: number) => void }) {
   }, []);
 
   function tap() {
-    if (claimed.current === round) return;
+    if (ended || claimed.current === round) return;
     claimed.current = round;
     const gain = fresh ? 40 : -25;
     scoreRef.current = Math.max(0, scoreRef.current + gain);
@@ -438,11 +448,20 @@ export function ReflexGame({ onDone }: { onDone: (points: number) => void }) {
       >
         {fresh ? "Fresco" : "Quemado"}
       </button>
+      {ended && <LeaveButton onExit={onExit} />}
     </section>
   );
 }
 
-export function WheelGame({ onDone, sound }: { onDone: (points: number, label: string, loseTurn?: boolean) => void; sound: boolean }) {
+export function WheelGame({
+  onDone,
+  onExit,
+  sound,
+}: {
+  onDone: (points: number, label: string, loseTurn?: boolean) => void;
+  onExit: () => void;
+  sound: boolean;
+}) {
   const slices = WHEEL_FACE;
   const n = slices.length;
   const sliceAngle = 360 / n;
@@ -505,7 +524,7 @@ export function WheelGame({ onDone, sound }: { onDone: (points: number, label: s
       <p className="text-center text-sm text-muted" role="status">
         {spinning ? "La flecha marca la casilla." : resultText}
       </p>
-      <div className={"relative size-72 " + (result ? (result.points > 0 ? "wheel-win" : "wheel-miss") : "")}>
+      <div className={"relative aspect-square w-[min(18rem,78vw)] md:w-80 " + (result ? (result.points > 0 ? "wheel-win" : "wheel-miss") : "")}>
         <div
           className="absolute top-0 left-1/2 z-10 -translate-x-1/2"
           aria-hidden
@@ -572,10 +591,10 @@ export function WheelGame({ onDone, sound }: { onDone: (points: number, label: s
       <button
         type="button"
         className="h-12 rounded-full bg-accent px-6 font-semibold text-ink disabled:opacity-40"
-        onClick={spin}
-        disabled={spinning || landed != null}
+        onClick={landed != null ? onExit : spin}
+        disabled={spinning}
       >
-        {spinning ? "Girando…" : landed != null ? "Listo" : "Girar"}
+        {spinning ? "Girando…" : landed != null ? "Salir" : "Girar"}
       </button>
     </section>
   );
@@ -702,10 +721,11 @@ function GameHelp({ id }: { id: keyof typeof HELP }) {
   );
 }
 
-export function ScratchGame({ onDone }: { onDone: (points: number) => void }) {
+export function ScratchGame({ onDone, onExit }: { onDone: (points: number) => void; onExit: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const prize = useRef(drawPrize());
   const done = useRef(false);
+  const [revealed, setRevealed] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -737,6 +757,7 @@ export function ScratchGame({ onDone }: { onDone: (points: number) => void }) {
     for (let i = 3; i < data.length; i += 16) if (data[i] === 0) clear += 1;
     if (clear / (data.length / 16) > 0.42) {
       done.current = true;
+      setRevealed(true);
       onDone(prize.current.points);
     }
   }
@@ -763,6 +784,15 @@ export function ScratchGame({ onDone }: { onDone: (points: number) => void }) {
           }}
         />
       </div>
+      {revealed && <LeaveButton onExit={onExit} />}
     </section>
+  );
+}
+
+function LeaveButton({ onExit }: { onExit: () => void }) {
+  return (
+    <button type="button" className="h-12 rounded-full bg-accent font-semibold text-ink" onClick={onExit}>
+      Salir
+    </button>
   );
 }
